@@ -15,6 +15,7 @@ from sklearn.model_selection import train_test_split
 from rogue_detector.features import extract_features
 from rogue_detector.cnn import train_cnn
 from rogue_detector.deeprfsoc import benchmark_deeprfsoc, inspect_deeprfsoc, import_deeprfsoc, train_deeprfsoc
+from rogue_detector.pilot import replay_sigmf_recording, run_full_pilot
 from rogue_detector.plkg import import_plkg_profile, inspect_plkg, train_plkg_profile
 from rogue_detector.synthetic import CLASS_NAMES, DEFAULT_SAMPLE_RATE_HZ, generate_dataset
 
@@ -328,6 +329,41 @@ def _train_plkg_profile(args: argparse.Namespace) -> None:
     )
 
 
+def _run_pilot(args: argparse.Namespace) -> None:
+    report = run_full_pilot(
+        fixture_stem=args.fixture,
+        output_dir=args.output_dir,
+        model_dir=args.model_dir,
+        seed=args.seed,
+        nr_epochs=args.epochs,
+    )
+    print(json.dumps({
+        "pilot_version": report["pilot_version"],
+        "simulated_only": report["simulated_only"],
+        "fixture": report["fixture"],
+        "nr01_comparison": report["nr01_experiment"]["comparison_on_identical_test_split"],
+        "nr01_controls": report["nr01_experiment"]["controls"],
+        "amc01_test_accuracy": report["amc01_experiment"]["test_accuracy"],
+        "passband_recentering_disproof": report["passband_recentering_disproof"],
+        "acceptance_checks": report["acceptance_checks"],
+        "reconciliation_changes": report["reconciliation_changes"],
+    }, indent=2), flush=True)
+
+
+def _replay_sigmf(args: argparse.Namespace) -> None:
+    report = replay_sigmf_recording(args.input, verify_hash=not args.skip_hash_check)
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({
+        "capture_id": report["capture_id"],
+        "simulated": report["simulated"],
+        "event_count": report["event_count"],
+        "receiver_health": report["receiver_health"],
+        "output": str(output),
+    }, indent=2), flush=True)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rogue-detector")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -452,6 +488,20 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--trees", type=int, default=200)
     train.add_argument("--seed", type=int, default=7)
     train.set_defaults(run=_train)
+
+    pilot_cmd = commands.add_parser("run-pilot", help="run the reproducible offline SigMF + NR-01 + review pilot")
+    pilot_cmd.add_argument("--fixture", default="data/generated/pilot/pilot_n78_sim")
+    pilot_cmd.add_argument("--output-dir", default="outputs/pilot")
+    pilot_cmd.add_argument("--model-dir", default="models")
+    pilot_cmd.add_argument("--epochs", type=int, default=12)
+    pilot_cmd.add_argument("--seed", type=int, default=7)
+    pilot_cmd.set_defaults(run=_run_pilot)
+
+    replay_cmd = commands.add_parser("replay-sigmf", help="replay a SigMF recording through DSP, NR verifier, and review")
+    replay_cmd.add_argument("--input", required=True, help="path to .sigmf-data, .sigmf-meta, or stem")
+    replay_cmd.add_argument("--output", default="outputs/pilot/replay.json")
+    replay_cmd.add_argument("--skip-hash-check", action="store_true")
+    replay_cmd.set_defaults(run=_replay_sigmf)
     return parser
 
 
